@@ -14,6 +14,22 @@ $ npx ctg estimate verify sanctions --network testnet
 
 The measured release with the real proof (below) is 55.1M, within 6% of the estimate. `ctg estimate verify` only models Circom verifiers, so the Midnight lane is measured directly.
 
+## `ctg estimate deploy` (testnet, simulation only)
+
+Run on 2026-11-30 against the PR #8 head with `npx ctg estimate deploy <contract> --network testnet --source dpo2u-escrow-testnet`. Nothing was signed or submitted.
+
+| Contract | Estimated fee (stroops) | XLM |
+| --- | --- | --- |
+| compliance-gate | 86,761 | 0.0087 |
+| compliance-escrow | 75,534 | 0.0076 |
+| compliance-dvp | 58,761 | 0.0059 |
+| midnight-verifier | 51,427 | 0.0051 |
+| circom-verifier | estimate failed (wasm not uploaded yet, see friction log) | n/a |
+
+These estimates cover only the create-contract call from an existing wasm hash, not the wasm upload, which is most of the real cost: the gate upload cost about 2.15 XLM on testnet against the 0.0087 estimate.
+
+`ctg status --network testnet` shows all five contracts deployed, and `ctg smoke --network testnet` passes its three reads (gate.admin, escrow.gate, midnight_verifier.admin).
+
 ## Measured on testnet
 
 | Transaction | CPU instructions | Share of the 400M cap | Fee |
