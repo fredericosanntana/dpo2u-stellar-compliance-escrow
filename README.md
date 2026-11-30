@@ -11,15 +11,23 @@ Status: **phase 4 done on testnet**: a real Midnight TravelRuleGate proof releas
 | Contract | What it does | State |
 | --- | --- | --- |
 | `compliance-escrow` | Locks a Stellar asset (SAC), releases it with an accepted proof bound to that escrow (`release` for Circom, `release_midnight` for Midnight), refunds after the deadline | working, on testnet |
-| `compliance-dvp` | Delivery versus payment: a security token and USDC change hands in one call, only with an accepted proof bound to that trade; the token issuer's holder authorization still applies | working, tested (`docs/cvm-package.md`) |
+| `compliance-dvp` | Delivery versus payment: a security token and USDC change hands in one call, only with an accepted proof bound to that trade; the token issuer's holder authorization still applies | working, on testnet (`docs/cvm-package.md`) |
 | `compliance-gate` | Pins the policy per `policy_id` (sanctions root, pepper commitment, policy hash, freshness window, verifier key) and checks proofs against it and a Midnight lane (pinned statement values, escrow context as the TravelRuleGate `transfer_id`) | working, on testnet (both lanes) |
 | `circom-verifier` | Groth16 / BLS12-381 verifier from Caatinga's `zk-starter` | working, on testnet (sanctions non-membership circuit) |
 | `midnight-verifier` | Verifies Midnight's own proofs (Plonk + KZG over BLS12-381) inside Soroban | verifies real Midnight ledger proofs in wasm: 313M CPU for the TravelRuleGate v12 proof (`docs/midnight-verifier.md`); on testnet |
 
-```
-payer --deposit--> compliance-escrow --check_circom--> compliance-gate --verify_proof--> circom-verifier
-                         |                                     \--(phase 3)--> midnight-verifier
-                         \--SAC transfer--> beneficiary (PASS) / payer (refund)
+```mermaid
+flowchart LR
+  payer([payer / buyer]) -->|deposit / fund| escrow[compliance-escrow]
+  seller([seller]) -->|offer| dvp[compliance-dvp]
+  payer -->|fund| dvp
+  escrow -->|check / check_midnight| gate[compliance-gate]
+  dvp -->|check / check_midnight| gate
+  gate -->|verify_proof| circom[circom-verifier<br/>Groth16 BLS12-381]
+  gate -->|verify| midnight[midnight-verifier<br/>Plonk + KZG BLS12-381]
+  escrow -->|SAC transfer| out1([beneficiary on PASS / payer refund])
+  dvp -->|SAC transfers, both legs| out2([security to buyer, USDC to seller])
+  mn[(Midnight TravelRuleGate v12<br/>private: sanctions, Travel Rule, LGPD)] -.->|proof + statement, any relayer| gate
 ```
 
 A proof is accepted only if its public signals match what the gate pinned **and** the escrow's `context` (a hash of escrow contract, id, beneficiary, asset, amount, deadline and policy), so it cannot be replayed on another escrow. Signal layout: [docs/circuit.md](docs/circuit.md).
@@ -30,8 +38,8 @@ Requires Rust 1.91.1 with `wasm32v1-none`, Stellar CLI ≥ 23 (tested with 28.0.
 
 ```bash
 npm install
-cargo test --workspace              # 21 tests
-npx ctg build                       # builds the 4 wasm files
+cargo test --workspace              # 47 tests
+npm run build                       # cargo build --release --target wasm32v1-none (5 wasm files)
 stellar keys generate dpo2u-escrow-testnet --network testnet --fund
 npx ctg doctor --network testnet --source dpo2u-escrow-testnet
 npx ctg deploy --network testnet --source dpo2u-escrow-testnet -y   # full graph, in dependency order
@@ -40,9 +48,34 @@ npx ctg status --network testnet
 
 Contract IDs are written to `caatinga.artifacts.json` and wired through `${contracts.<name>.contractId}` in [`caatinga.config.ts`](caatinga.config.ts); nothing is copied by hand.
 
+## Bounty coverage
+
+One repository, entered in three Caatinga bounties. Every item points to code, a test or a testnet transaction.
+
+| Bounty rule | Where it is met |
+| --- | --- |
+| **Payments & RWA**: Stellar asset + Soroban contract | testnet USDC and the DPOSEC test security as SACs, moved by `compliance-escrow` and `compliance-dvp` |
+| End-to-end transaction on testnet | escrow release `ef3e413f…bf30` and DvP settlement `18e0a415…68ed` (tables below) |
+| Failed payments and partial states | invalid or foreign proof keeps funds locked; `refund` / `cancel` after the deadline; a buyer frozen by the issuer reverts the whole settlement (tests in `contracts/compliance-escrow`, `contracts/compliance-dvp`) |
+| `ctg estimate` cost analysis | [docs/cost-analysis.md](docs/cost-analysis.md) |
+| Compliance and risk assumptions | [docs/compliance-and-risk.md](docs/compliance-and-risk.md), [docs/cvm-package.md](docs/cvm-package.md): LGPD/GDPR, Travel Rule, sanctions, PSAV and CVM |
+| **Multi-Contract**: 3+ contracts with real cross-contract calls | escrow / DvP → gate → circom-verifier or midnight-verifier, plus SAC calls (diagram above) |
+| Deployment order and wiring in Caatinga config | [`caatinga.config.ts`](caatinga.config.ts) (`${contracts.<name>.contractId}`, `postDeployRead` used by `ctg wire` / `ctg smoke`), [`caatinga.artifacts.json`](caatinga.artifacts.json) |
+| Cross-contract authorization tests | `deposit_validates_input_and_needs_payer_auth`, `set_policy_requires_admin_and_field_values`, `midnight_policy_is_validated_and_admin_only`, `register_vk_requires_admin_and_a_valid_blob`, `upgrade_rejects_non_admin` |
+| Composability risks (upgrades, reentrancy) | [docs/threat-model.md](docs/threat-model.md) |
+| **Zero-Knowledge**: `ctg zk init` / `ctg zk build` | `circuits/sanctions` built with `ctg zk build`; Midnight proofs are the justified alternative (native Midnight circuits, no trusted setup per circuit) |
+| Original circuit | sanctions non-membership over an indexed Merkle tree with a keyed (peppered) snapshot: [docs/circuit.md](docs/circuit.md) |
+| Verifier on testnet; valid accepted, invalid rejected | phase 1 Groth16 release `f1a510fe…7fb0`, phase 3 Midnight release; replayed proof refused with `RootMismatch` |
+| Automated invalid-proof test | `tampered_proof_is_rejected_and_funds_stay_locked`, `tampered_midnight_proof_keeps_funds_locked`, `rejects_invalid_proof` |
+| Threat model | [docs/threat-model.md](docs/threat-model.md) |
+| Friction log | [docs/caatinga-friction-log.md](docs/caatinga-friction-log.md) |
+
 ## Documents
 
 - [Compliance and risk](docs/compliance-and-risk.md): LGPD + Travel Rule + sanctions + PSAV/CVM, and how each becomes a protocol rule
+- [CVM package](docs/cvm-package.md): delivery versus payment of a tokenized receivable, with the data-protection notes for the operator
+- [Midnight verifier](docs/midnight-verifier.md)
+- [Demo video script](docs/demo-video-script.md)
 - [Threat model](docs/threat-model.md)
 - [Circuit and public signals](docs/circuit.md)
 - [Cost analysis](docs/cost-analysis.md)
