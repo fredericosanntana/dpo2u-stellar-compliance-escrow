@@ -13,3 +13,4 @@ tools/sanctions-tree/hasher/build/
 fixtures/snapshot.secret.json
 .artifacts/
 **/test_snapshots/
+scripts/testnet/rejection-run.log

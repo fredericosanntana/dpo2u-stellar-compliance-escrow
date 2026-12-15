@@ -7,6 +7,11 @@
 //!   (its `context`), then the beneficiary is paid;
 //! - `refund`: after the deadline (or a proven rejection) the payer is paid back.
 //!
+//! `attempt_release` / `attempt_release_midnight` are the non-reverting
+//! forms: a refused proof does not trap, it emits `proof_rejected` with the
+//! gate's error code and leaves the escrow `Funded`, so the refusal itself is
+//! a successful, auditable transaction on chain.
+//!
 //! No personal data is stored or emitted: the beneficiary is a Stellar
 //! address and the compliance evidence is a proof (see docs/compliance-and-risk.md).
 //!
@@ -22,7 +27,7 @@ use soroban_sdk::{
     },
     token,
     xdr::ToXdr,
-    Address, Bytes, BytesN, Env, Vec, U256,
+    Address, Bytes, BytesN, Env, InvokeError, Vec, U256,
 };
 
 const CONTEXT_DOMAIN: &[u8] = b"dpo2u.compliance-escrow.context/1";
@@ -119,6 +124,17 @@ pub struct Released {
 pub struct Refunded {
     #[topic]
     pub id: u64,
+}
+
+/// A proof submitted with `attempt_release*` was refused. `code` is the
+/// gate's error code (e.g. 7 ContextMismatch, 10 InvalidProof, 13
+/// PinMismatch), 0 when the gate returned false or aborted without one.
+/// The escrow stays `Funded`; nothing personal is emitted.
+#[contractevent(topics = ["proof_rejected"])]
+pub struct ProofRejected {
+    #[topic]
+    pub id: u64,
+    pub code: u32,
 }
 
 #[contract]
@@ -252,6 +268,43 @@ impl ComplianceEscrow {
         Ok(())
     }
 
+    /// Non-reverting `release`: returns `true` and pays when the gate accepts,
+    /// returns `false` and emits `proof_rejected` when it refuses.
+    pub fn attempt_release(
+        env: Env,
+        id: u64,
+        proof: Proof,
+        pub_signals: Vec<Fr>,
+    ) -> Result<bool, Error> {
+        let (e, context) = Self::releasable(&env, id)?;
+        let r = GateClient::new(&env, &Self::gate(env.clone())?).try_check_circom(
+            &e.policy_id,
+            &context,
+            &proof,
+            &pub_signals,
+        );
+        Ok(Self::settle_attempt(&env, id, e, Self::verdict(r)))
+    }
+
+    /// Non-reverting `release_midnight`.
+    pub fn attempt_release_midnight(
+        env: Env,
+        id: u64,
+        proof: Bytes,
+        hints: Vec<BytesN<96>>,
+        statement: Vec<U256>,
+    ) -> Result<bool, Error> {
+        let (e, context) = Self::releasable(&env, id)?;
+        let r = GateClient::new(&env, &Self::gate(env.clone())?).try_check_midnight(
+            &e.policy_id,
+            &context,
+            &proof,
+            &hints,
+            &statement,
+        );
+        Ok(Self::settle_attempt(&env, id, e, Self::verdict(r)))
+    }
+
     /// Returns the funds to the payer after the deadline, or after a proven rejection.
     pub fn refund(env: Env, id: u64) -> Result<(), Error> {
         let mut e = Self::get(env.clone(), id)?;
@@ -286,6 +339,32 @@ impl ComplianceEscrow {
         }
         let context = Self::context(env.clone(), id)?;
         Ok((e, context))
+    }
+
+    /// `None` = accepted; `Some(code)` = refused with the gate's error code.
+    fn verdict<C>(
+        r: Result<Result<bool, C>, Result<soroban_sdk::Error, InvokeError>>,
+    ) -> Option<u32> {
+        match r {
+            Ok(Ok(true)) => None,
+            Ok(_) => Some(0),
+            Err(Ok(e)) => Some(e.get_code()),
+            Err(Err(InvokeError::Contract(c))) => Some(c),
+            Err(Err(_)) => Some(0),
+        }
+    }
+
+    fn settle_attempt(env: &Env, id: u64, e: Escrow, refused: Option<u32>) -> bool {
+        match refused {
+            None => {
+                Self::pay(env, id, e);
+                true
+            }
+            Some(code) => {
+                ProofRejected { id, code }.publish(env);
+                false
+            }
+        }
     }
 
     fn pay(env: &Env, id: u64, mut e: Escrow) {

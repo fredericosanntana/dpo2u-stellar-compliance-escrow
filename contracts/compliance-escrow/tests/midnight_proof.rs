@@ -202,3 +202,25 @@ fn proof_for_another_escrow_is_refused() {
         .is_err());
     assert_eq!(w.escrow.get(&1).state, State::Funded);
 }
+
+#[test]
+fn attempt_with_tampered_midnight_proof_records_the_rejection() {
+    let w = world(false);
+    let mut p: std::vec::Vec<u8> = std::vec::Vec::new();
+    for i in 0..w.proof.len() {
+        p.push(w.proof.get(i).unwrap());
+    }
+    let i = p.len() - 2 * 48 - 10;
+    p[i] ^= 1;
+    let bad = Bytes::from_slice(&w.env, &p);
+    assert!(!w
+        .escrow
+        .attempt_release_midnight(&1, &bad, &w.hints, &w.statement));
+    assert_eq!(w.escrow.get(&1).state, State::Funded);
+    assert_eq!(w.usdc.balance(&w.beneficiary), 0);
+    // The real proof still releases the same escrow afterwards.
+    assert!(w
+        .escrow
+        .attempt_release_midnight(&1, &w.proof, &w.hints, &w.statement));
+    assert_eq!(w.escrow.get(&1).state, State::Released);
+}
