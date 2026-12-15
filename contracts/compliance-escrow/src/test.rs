@@ -163,3 +163,33 @@ fn context_changes_with_every_bound_field() {
     // First byte is zero: always inside the BLS12-381 scalar field.
     assert_eq!(s.escrow.context(&a).to_be_bytes().get(0), Some(0));
 }
+
+#[test]
+fn attempt_release_records_the_rejection_and_keeps_funds() {
+    use soroban_sdk::testutils::Events as _;
+    let s = setup();
+    let id = deposit(&s, 20_0000000);
+    let ctx = s.escrow.context(&id);
+    // A proof whose context belongs to another escrow: the gate refuses with
+    // ContextMismatch (7). The call itself succeeds and records the refusal.
+    let other = ctx.add(&soroban_sdk::U256::from_u32(&s.env, 1));
+    let bad = signals(&s.env, &s.gate.policy(&1), &other, 2_000);
+    assert!(!s.escrow.attempt_release(&id, &p(&s), &bad));
+    let ev = std::format!("{:?}", s.env.events().all());
+    assert!(ev.contains("StringM(proof_rejected))), U64(1)"));
+    assert!(ev.contains("StringM(code))), val: U32(7)"));
+    assert_eq!(s.escrow.get(&id).state, State::Funded);
+    assert_eq!(s.usdc.balance(&s.escrow.address), 20_0000000);
+
+    // The verifier refuses (InvalidProof, 10).
+    s.mock.set_result(&false);
+    let good = signals(&s.env, &s.gate.policy(&1), &ctx, 2_000);
+    assert!(!s.escrow.attempt_release(&id, &p(&s), &good));
+    assert_eq!(s.escrow.get(&id).state, State::Funded);
+
+    // The same escrow still releases once a valid proof arrives.
+    s.mock.set_result(&true);
+    assert!(s.escrow.attempt_release(&id, &p(&s), &good));
+    assert_eq!(s.escrow.get(&id).state, State::Released);
+    assert_eq!(s.usdc.balance(&s.beneficiary), 20_0000000);
+}

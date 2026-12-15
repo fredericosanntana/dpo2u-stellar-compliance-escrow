@@ -10,7 +10,7 @@ Status: **phase 4 done on testnet**: a real Midnight TravelRuleGate proof releas
 
 | Contract | What it does | State |
 | --- | --- | --- |
-| `compliance-escrow` | Locks a Stellar asset (SAC), releases it with an accepted proof bound to that escrow (`release` for Circom, `release_midnight` for Midnight), refunds after the deadline | working, on testnet |
+| `compliance-escrow` | Locks a Stellar asset (SAC), releases it with an accepted proof bound to that escrow (`release` for Circom, `release_midnight` for Midnight), refunds after the deadline. `attempt_release` / `attempt_release_midnight` record a refused proof on chain (`proof_rejected` event with the gate's error code) instead of reverting, and keep the funds locked | working, on testnet |
 | `compliance-dvp` | Delivery versus payment: a security token and USDC change hands in one call, only with an accepted proof bound to that trade; the token issuer's holder authorization still applies | working, on testnet (`docs/cvm-package.md`) |
 | `compliance-gate` | Pins the policy per `policy_id` (sanctions root, pepper commitment, policy hash, freshness window, verifier key) and checks proofs against it and a Midnight lane (pinned statement values, escrow context as the TravelRuleGate `transfer_id`) | working, on testnet (both lanes) |
 | `circom-verifier` | Groth16 / BLS12-381 verifier from Caatinga's `zk-starter` | working, on testnet (sanctions non-membership circuit) |
